@@ -26,6 +26,20 @@ Monitors HTTP response codes. When an IP accumulates more than `tx.mip_error_lim
 5. **Penalty** (phase 2, rule 9600016) — adds `tx.mip_block_penalty_per_hit` to `ip.mip_block_penalty` on every blocked probe.
 6. **Expire** (phase 2, rule 9600015) — clears all state when the tracking/block window has genuinely elapsed.
 
+### Deployment requirement: size and rotate the LMDB collection store
+
+This plugin keeps its state in the ModSecurity **IP collection**. With libmodsecurity built `--with-lmdb` that collection lives in one LMDB file (`./modsec-shared-collections`, relative to the web server's working directory), and **libmodsecurity opens it with LMDB's default 1 MiB map size** (it never calls `mdb_env_set_mapsize()`).
+
+- 1 MiB = 256 × 4 KiB pages, 2 of them meta → ~1,040,384 usable bytes.
+- One entry (`<ip>_<sha1(UA)>::::<variable>` + value) ≈ 113 B → the default store holds only **~9,000 entries** (measured: 9,181 entries filled 254 of 256 pages) — a few thousand (IP, UA) visitors.
+- When full, `mdb_put()` returns `MDB_MAP_FULL (-30792)` and libmodsecurity's `storeOrUpdateFirst()` **ignores the rc**. No log line: `setvar:ip.*` writes nothing and the next rule reads nothing back — the counter never rises and no block ever fires.
+
+So a deployment must:
+
+1. **Size the map** — the mapsize lives in the LMDB meta page and every later plain `mdb_env_open()` inherits it, so it can be raised without rebuilding libmodsecurity: open the file once with `mdb_env_set_mapsize(N)` and commit a write transaction that dirtied a page (opening the DBI + commit is enough; a bare begin+commit with nothing opened does not persist it). Then **restart nginx** — the master holds the env and forks workers from it, so a reload keeps the old mapping.
+2. **Rotate every ~6 h** — stop nginx, delete the data + lock files, re-create the file sized, `chown` it to the nginx worker user (a store created by root is `0644 root:root` and the workers cannot write it either), start nginx.
+3. **Verify** — one 404, then a second request whose `9600030` message shows `ip.mip_error_counter_pre=1`, and the 6th 404 must answer `403`. An empty `ip.mip_error_counter_pre` on every request means the store is not being written.
+
 ### Tunable variables
 
 Override any of these in your site config **before** the plugin loads. Do not edit the plugin files directly.
