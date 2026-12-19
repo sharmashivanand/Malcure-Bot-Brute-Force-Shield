@@ -2,12 +2,13 @@
 
 [![License: Malcure](https://img.shields.io/badge/License-Malcure-264059)](https://malcure.com/about-malcure/malcure-license-template/)
 
-A suite of two ModSecurity plugins that work together to block bots, brute-force attacks, and exploitation attempts — entirely within the WAF, without Fail2Ban or any external tools.
+A suite of three ModSecurity plugins that work together to block bots, brute-force attacks, exploitation attempts and request floods — entirely within the WAF, without Fail2Ban or any external tools.
 
 | Plugin | File pair | Rule ID range | What it blocks |
 |---|---|---|---|
 | **Malcure Intrusion Prevention** | `malcure-intrusion-prevention-*.conf` | 9,600,000–9,600,999 | IPs generating excessive 403/404 errors (scanners, probers) |
 | **Malcure WP-Login Protection** | `malcure-wplogin-protection-*.conf` | 9,601,000–9,601,999 | IPs hammering `wp-login.php`, `xmlrpc.php`, or any configured endpoint |
+| **Malcure DoS Protection** | `malcure-dos-protection-*.conf` | 9,514,000–9,514,999 | Clients exceeding the request-rate threshold — including floods of `200 OK` |
 
 Both plugins share the same architecture: phase 2 early block, sliding expiry window, and a progressive linear penalty that grows the block window on every probe received while an IP is already blocked.
 
@@ -110,6 +111,27 @@ SecAction \
     setvar:tx.wpl_block_penalty_per_hit=300,\
     setvar:'tx.wpl_endpoint_pattern=(?:wp-login|xmlrpc|wp-cron)\.php$'"
 ```
+
+---
+
+## Plugin 3 — Malcure DoS Protection (v1.0.0)
+
+Anti-automation rate protection. Counts **every** request to a non-static resource (not just error responses) in the ModSecurity IP collection and blocks a client that exceeds the counter threshold: a burst counter records consecutive windows, two bursts set `ip.dos_block`, and the next request is dropped in phase 1.
+
+This is the layer that catches floods of `200 OK` requests — Intrusion Prevention only sees 403/404 responses and WP-Login Protection only sees login endpoints.
+
+- Derived from the OWASP CRS `dos-protection-plugin` 1.0.0 (Apache-2.0, (c) CRS project).
+- Rule ID block base 9,514,000–9,514,999 (unchanged from upstream — do not load both plugins).
+- **Fork fix:** all `IP:` references lowercased to `ip.dos_*`. libmodsecurity v3's LMDB collection backend resolves collection keys case-sensitively (`strncmp`), unlike the in-memory backend (`tolower`), so the upstream uppercase `IP:DOS_*` reads never matched the lowercase `ip.dos_*` setvar writes and the plugin never counted or blocked.
+
+### Tunable variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `tx.dos_burst_time_slice` | `60` | Seconds one burst window lasts |
+| `tx.dos_counter_threshold` | `100` | Requests within the slice that make a burst (raise to 500 for shared/editorial traffic) |
+| `tx.dos_block_timeout` | `600` | Seconds a blocked IP stays blocked |
+| `tx.static_extensions` | `.avif .css .gif .ico .jpeg .jpg .map .mjs .js .png .svg .webp .woff .woff2` | Extensions that are not counted |
 
 ---
 

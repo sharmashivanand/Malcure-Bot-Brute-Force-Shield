@@ -1,3 +1,5 @@
 09 Nov 2024 - 1.0: Initial Release
 
 19 Dec 2026 - 1.3.0: Document the LMDB collection-store requirement (libmodsecurity opens ./modsec-shared-collections at LMDB's default 1 MiB map = ~9,000 entries and ignores MDB_MAP_FULL: setvar:ip.* silently writes nothing once full). Size the map via the LMDB meta page, restart nginx, rotate every 6 h and chown the re-created files to the worker user. Rule 9600003 exemption scoped to wp-admin/wp-json with a validated WordPress auth cookie name.
+
+19 Dec 2026 - dos-protection 1.0.0: Add malcure-dos-protection-{before,config}.conf — fork of the OWASP CRS dos-protection-plugin with every IP:DOS_* reference lowercased to ip.dos_* so the counters resolve on the libmodsecurity v3 LMDB collection backend (case-sensitive key lookup); without the lowercase fix the plugin never counted or blocked on LMDB.
